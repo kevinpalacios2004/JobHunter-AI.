@@ -1,0 +1,270 @@
+"""Bot de Telegram (módulo 4). Solo responde al chat configurado en TELEGRAM_CHAT_ID.
+
+Producción: webhook (POST /telegram/webhook con token secreto).
+Desarrollo: polling (si TELEGRAM_WEBHOOK_URL está vacío)."""
+
+import asyncio
+import html
+from pathlib import Path
+
+from sqlalchemy import select
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Update
+from telegram.constants import ParseMode
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
+
+from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.core.security import is_authorized_chat
+from app.db.models import Application as AppModel
+from app.db.models import Job, JobStatus
+from app.db.session import SessionLocal
+from app.services.applications import mark_submitted, prepare_application, submit_application
+from app.services.documents import get_or_generate
+from app.services.learning import record_feedback
+
+log = get_logger(__name__)
+_app: Application | None = None
+_background: set[asyncio.Task] = set()
+
+
+def esc(v) -> str:
+    return html.escape(str(v)) if v not in (None, "") else "No especificado"
+
+
+def format_job(job: Job) -> str:
+    a = job.analysis
+    score = a.score if a else job.heuristic_score
+    badge = "🟢" if score >= 80 else "🟡" if score >= 60 else "🟠"
+    target = " ⭐ Empresa objetivo" if job.is_target_company else ""
+    lines = [
+        "🚨 <b>Nueva Vacante Detectada</b>" + target,
+        "",
+        f"🏢 <b>Empresa:</b> {esc(job.company)}",
+        f"💼 <b>Cargo:</b> {esc(job.title)}",
+        f"📍 <b>Ubicación:</b> {esc(job.location)}",
+        f"🏠 <b>Modalidad:</b> {esc(job.modality)}",
+        f"💰 <b>Salario:</b> {esc(job.salary_text)}",
+        f"{badge} <b>Compatibilidad:</b> {score}%",
+        f"📅 <b>Fecha:</b> {(job.posted_at or job.found_at).strftime('%Y-%m-%d')}",
+        f"🌐 <b>Fuente:</b> {esc(job.source)}",
+    ]
+    if a and a.strengths:
+        lines += ["", "✅ " + esc("; ".join(a.strengths[:2]))]
+    if a and a.missing_keywords:
+        lines += ["⚠️ Faltan en tu CV: " + esc(", ".join(a.missing_keywords[:6]))]
+    lines += ["", f'🔗 <a href="{html.escape(job.url, quote=True)}">Ver vacante</a>']
+    return "\n".join(lines)
+
+
+def job_keyboard(job_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ POSTULARME", callback_data=f"apply:{job_id}"),
+        InlineKeyboardButton("📄 VER CV", callback_data=f"cv:{job_id}"),
+        InlineKeyboardButton("❌ IGNORAR", callback_data=f"ignore:{job_id}"),
+    ]])
+
+
+def submit_keyboard(job: Job) -> InlineKeyboardMarkup:
+    row = [InlineKeyboardButton("🔗 Abrir vacante", url=job.url)]
+    if get_settings().auto_apply_enabled:
+        row.append(InlineKeyboardButton("🚀 ENVIAR AUTOMÁTICO", callback_data=f"submit:{job.id}"))
+    return InlineKeyboardMarkup([row, [InlineKeyboardButton("📨 YA ME POSTULÉ", callback_data=f"sent:{job.id}")]])
+
+
+async def notify_job(job: Job) -> bool:
+    if not _app:
+        return False
+    try:
+        await _app.bot.send_message(get_settings().telegram_chat_id, format_job(job), parse_mode=ParseMode.HTML,
+                                    reply_markup=job_keyboard(job.id), disable_web_page_preview=True)
+        return True
+    except Exception:
+        log.exception("telegram_notify_failed", job_id=job.id)
+        return False
+
+
+async def send_text(text: str) -> None:
+    if _app:
+        for i in range(0, len(text), 4000):  # límite de Telegram: 4096 caracteres
+            await _app.bot.send_message(get_settings().telegram_chat_id, text[i:i + 4000], parse_mode=ParseMode.HTML,
+                                        disable_web_page_preview=True)
+
+
+async def _send_files(chat_id, files: dict[str, str], keys: list[str]) -> None:
+    for key in keys:
+        path = Path(files[key])
+        with path.open("rb") as fh:
+            await _app.bot.send_document(chat_id, InputFile(fh, filename=path.name))
+
+
+def _authorized(update: Update) -> bool:
+    ok = is_authorized_chat(update.effective_chat.id if update.effective_chat else None)
+    if not ok:
+        log.warning("telegram_unauthorized", chat_id=update.effective_chat and update.effective_chat.id)
+    return ok
+
+
+async def cmd_start(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id = update.effective_chat.id
+    if not is_authorized_chat(chat_id):
+        await update.message.reply_text(f"Tu chat id es {chat_id}. Ponlo en TELEGRAM_CHAT_ID para activar el bot.")
+        return
+    await update.message.reply_text(
+        "🤖 JobHunter AI activo.\n/buscar - buscar vacantes ahora\n/resumen - estadísticas\n/informe - informe de mercado"
+    )
+
+
+async def cmd_search(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _authorized(update):
+        return
+    from app.services.pipeline import run_search_cycle
+
+    await update.message.reply_text("🔎 Buscando vacantes... te aviso cuando termine.")
+
+    async def _run():
+        r = await run_search_cycle()
+        await send_text("Búsqueda en curso, espera el siguiente ciclo." if r.get("skipped") else
+                        f"✅ Búsqueda lista: {r['found']} encontradas, {r['new']} nuevas, {r['notified']} notificadas.")
+
+    task = asyncio.create_task(_run())
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def cmd_summary(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _authorized(update):
+        return
+    from app.services.stats import dashboard_stats
+
+    async with SessionLocal() as s:
+        st = await dashboard_stats(s)
+    await update.message.reply_text(
+        f"📊 Vacantes: {st['total_jobs']} | Notificadas: {st['notified']} | Postuladas: {st['applied']}\n"
+        f"Compatibilidad promedio: {st['avg_score']}% | Entrevistas: {st['interviews']} | Ofertas: {st['offers']}"
+    )
+
+
+async def cmd_report(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _authorized(update):
+        return
+    from app.services.market import send_weekly_report
+
+    await send_weekly_report()
+
+
+async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not _authorized(update):
+        await query.answer("No autorizado")
+        return
+    action, _, raw_id = (query.data or "").partition(":")
+    await query.answer()
+    chat_id = update.effective_chat.id
+    async with SessionLocal() as session:
+        job = await session.get(Job, int(raw_id))
+        if not job:
+            await query.message.reply_text("La vacante ya no existe.")
+            return
+
+        if action == "ignore":
+            job.status = JobStatus.IGNORED
+            await record_feedback(session, job, "ignore")
+            await session.commit()
+            await query.edit_message_reply_markup(None)
+            await query.message.reply_text(f"🗑️ Ignorada: {job.title}. Ajusté tus preferencias.")
+
+        elif action == "cv":
+            await query.message.reply_text("📄 Generando tu CV optimizado para esta vacante...")
+            docs, files = await get_or_generate(job)
+            await record_feedback(session, job, "view_cv")
+            await session.commit()
+            await _send_files(chat_id, files, ["cv_pdf", "cv_docx"])
+            if job.analysis and job.analysis.recommendations:
+                await send_text("💡 <b>Recomendaciones</b>\n" + "\n".join(f"• {esc(r)}" for r in job.analysis.recommendations[:5]))
+
+        elif action == "apply":
+            await query.message.reply_text("⏳ Preparando CV, carta, correo y mensaje de LinkedIn...")
+            app = await prepare_application(session, job)
+            await session.commit()
+            d = app.documents
+            await _send_files(chat_id, d["files"], ["cv_pdf", "cv_docx", "cover_letter_docx"])
+            await send_text(
+                f"✉️ <b>Correo</b>\n<b>Asunto:</b> {esc(d['application_email_subject'])}\n{esc(d['application_email_body'])}\n\n"
+                f"💬 <b>Mensaje de LinkedIn</b>\n{esc(d['linkedin_message'])}\n\n"
+                "🎯 <b>Preparación de entrevista</b>\n" + "\n".join(f"• {esc(q)}" for q in d["interview_prep"][:8])
+            )
+            await query.message.reply_text(
+                "Documentos listos. Nada se ha enviado todavía. ¿Cómo quieres seguir?", reply_markup=submit_keyboard(job)
+            )
+
+        elif action in ("submit", "sent"):
+            app = await session.scalar(select(AppModel).where(AppModel.job_id == job.id))
+            if not app:
+                await query.message.reply_text("Primero toca POSTULARME para preparar los documentos.")
+                return
+            if action == "sent":
+                mark_submitted(app)
+                await session.commit()
+                await query.edit_message_reply_markup(None)
+                await query.message.reply_text(f"📨 Registrada como enviada: {job.company} - {job.title}")
+            else:
+                await query.message.reply_text("🚀 Abriendo el formulario...")
+                ok, reason, shot = await submit_application(session, app)
+                await session.commit()
+                await query.message.reply_text(("✅ " if ok else "⚠️ ") + reason)
+                if shot and Path(shot).exists():
+                    with open(shot, "rb") as fh:
+                        await _app.bot.send_photo(chat_id, fh)
+
+
+def build_application() -> Application:
+    s = get_settings()
+    builder = Application.builder().token(s.telegram_bot_token)
+    if s.telegram_webhook_url:
+        builder = builder.updater(None)
+    application = builder.build()
+    application.add_handler(CommandHandler("start", cmd_start))
+    application.add_handler(CommandHandler("buscar", cmd_search))
+    application.add_handler(CommandHandler("resumen", cmd_summary))
+    application.add_handler(CommandHandler("informe", cmd_report))
+    application.add_handler(CallbackQueryHandler(on_button))
+
+    async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+        log.error("telegram_handler_error", error=str(context.error))
+        if isinstance(update, Update) and update.effective_chat and is_authorized_chat(update.effective_chat.id):
+            await context.bot.send_message(update.effective_chat.id, "⚠️ Ocurrió un error; quedó registrado en los logs.")
+
+    application.add_error_handler(on_error)
+    return application
+
+
+async def start_bot() -> None:
+    global _app
+    s = get_settings()
+    if not s.telegram_bot_token:
+        log.warning("telegram_disabled", reason="TELEGRAM_BOT_TOKEN vacío")
+        return
+    _app = build_application()
+    await _app.initialize()
+    await _app.start()
+    if s.telegram_webhook_url:
+        await _app.bot.set_webhook(url=s.telegram_webhook_url, secret_token=s.telegram_webhook_secret or None,
+                                   allowed_updates=["message", "callback_query"])
+        log.info("telegram_webhook_set")
+    else:
+        await _app.bot.delete_webhook()
+        await _app.updater.start_polling(allowed_updates=["message", "callback_query"])
+        log.info("telegram_polling_started")
+
+
+async def stop_bot() -> None:
+    if _app:
+        if _app.updater and _app.updater.running:
+            await _app.updater.stop()
+        await _app.stop()
+        await _app.shutdown()
+
+
+async def process_webhook_update(data: dict) -> None:
+    if _app:
+        await _app.process_update(Update.de_json(data, _app.bot))

@@ -1,0 +1,59 @@
+{
+  "name": "Kevin Andrés Palomeque Palacios",
+  "headline": "Estudiante de Ingeniería Electrónica (9.º semestre)",
+  "location": "Envigado, Antioquia, Colombia",
+  "email": "",
+  "phone": "",
+  "linkedin": "",
+  "availability": "Habilitado para práctica profesional y contrato de aprendizaje",
+  "education": [
+    {"degree": "Ingeniería Electrónica", "institution": "", "status": "Noveno semestre"}
+  ],
+  "skills": [
+    "Arduino", "ESP32", "Sistemas Embebidos", "Electrónica de Potencia", "Convertidores Buck", "PWM",
+    "Automatización", "Energía Fotovoltaica", "Hidrógeno Verde", "Excel", "Investigación Aplicada",
+    "Desarrollo de Prototipos Electrónicos"
+  ],
+  "interests": [
+    "Ingeniería Electrónica", "Sistemas Embebidos", "Firmware", "IoT", "Automatización Industrial", "PLC",
+    "SCADA", "Energías Renovables", "Electrónica de Potencia", "Instrumentación", "Telecomunicaciones",
+    "Hardware Developer", "R&D", "Ingeniería Junior"
+  ],
+  "experience": [
+    {
+      "title": "Investigación aplicada y desarrollo de prototipos",
+      "bullets": [
+        "Diseño y prueba de convertidores DC-DC tipo Buck con control PWM.",
+        "Prototipos con Arduino y ESP32 para adquisición de datos y control.",
+        "Proyectos en energía fotovoltaica e hidrógeno verde."
+      ]
+    }
+  ],
+  "target_companies": [
+    "ISA", "ISAGEN", "EPM", "Celsia", "Enel", "Schneider Electric", "Siemens", "ABB", "Rockwell Automation",
+    "Phoenix Contact", "Honeywell", "Emerson", "Accenture", "Essity"
+  ],
+  "target_locations": ["Medellín", "Medellin", "Envigado", "Antioquia", "Colombia", "Remoto", "Remote"],
+  "tracks": {
+    "embedded": {
+      "label": "Embedded Systems",
+      "summary": "Estudiante de Ingeniería Electrónica enfocado en sistemas embebidos y firmware, con experiencia práctica en ESP32, Arduino, PWM y desarrollo de prototipos de hardware.",
+      "keywords": ["firmware", "embebido", "embedded", "esp32", "arduino", "microcontrolador", "c", "c++", "iot", "hardware", "pcb", "rtos", "stm32"]
+    },
+    "automatizacion": {
+      "label": "Automatización",
+      "summary": "Estudiante de Ingeniería Electrónica orientado a la automatización industrial, el control y la instrumentación, con bases en PLC, SCADA y electrónica de potencia.",
+      "keywords": ["plc", "scada", "automatización", "automatizacion", "control", "instrumentación", "instrumentacion", "hmi", "variadores", "industrial", "mantenimiento"]
+    },
+    "renovables": {
+      "label": "Energías Renovables",
+      "summary": "Estudiante de Ingeniería Electrónica con experiencia en energía fotovoltaica, hidrógeno verde y convertidores de potencia, interesado en la transición energética.",
+      "keywords": ["fotovoltaica", "solar", "renovable", "energía", "energia", "hidrógeno", "hidrogeno", "potencia", "subestación", "subestacion", "transmisión", "distribución", "eléctrica"]
+    },
+    "telecom": {
+      "label": "Telecomunicaciones",
+      "summary": "Estudiante de Ingeniería Electrónica con interés en telecomunicaciones, redes e IoT, y experiencia en prototipos con conectividad inalámbrica (ESP32).",
+      "keywords": ["telecomunicaciones", "redes", "rf", "fibra", "wifi", "lora", "comunicaciones", "networking", "antenas", "5g"]
+    }
+  }
+}

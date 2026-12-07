@@ -34,6 +34,12 @@ services:
         sync: false
       - key: GMAIL_APP_PASSWORD
         sync: false
+      - key: PROFILE_EMAIL
+        sync: false
+      - key: PROFILE_PHONE
+        sync: false
+      - key: PROFILE_LINKEDIN
+        sync: false
       - key: CORS_ORIGINS
         value: '["https://jobhunter-web.onrender.com"]'
 

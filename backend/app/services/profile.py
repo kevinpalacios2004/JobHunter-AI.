@@ -1,6 +1,11 @@
-"""Perfil del candidato. Edita app/data/profile.json para actualizar tu CV base."""
+"""Perfil del candidato. Edita app/data/profile.json para actualizar tu CV base.
+
+El repo es público: email, teléfono y LinkedIn no van en el JSON, sino en las
+variables de entorno PROFILE_EMAIL, PROFILE_PHONE y PROFILE_LINKEDIN.
+"""
 
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -42,4 +47,8 @@ class Profile(BaseModel):
 
 @lru_cache
 def get_profile() -> Profile:
-    return Profile.model_validate(json.loads(PROFILE_PATH.read_text(encoding="utf-8")))
+    data = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+    for field in ("email", "phone", "linkedin"):
+        if value := os.environ.get(f"PROFILE_{field.upper()}", "").strip():
+            data[field] = value
+    return Profile.model_validate(data)

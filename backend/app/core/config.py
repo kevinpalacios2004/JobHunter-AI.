@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # IA: "auto" usa Gemini si hay GEMINI_API_KEY, si no Claude
     llm_provider: str = "auto"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-flash-latest"
+    gemini_model: str = "gemini-3.5-flash-lite"  # rápido y en el plan gratis (verificado dic-2026)
     anthropic_api_key: str = ""
     claude_model: str = "claude-opus-5-5"
     claude_effort: str = "medium"

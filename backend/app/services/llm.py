@@ -3,6 +3,8 @@
 LLM_PROVIDER=auto usa Gemini si hay GEMINI_API_KEY, si no Claude si hay ANTHROPIC_API_KEY.
 Ambos devuelven un objeto Pydantic validado o None (y el sistema cae al modo heurístico)."""
 
+import asyncio
+
 import anthropic
 from google import genai
 from google.genai import errors as genai_errors
@@ -35,7 +37,7 @@ async def _gemini[T: BaseModel](system: str, user: str, schema: type[T]) -> T | 
     s = get_settings()
     client = genai.Client(api_key=s.gemini_api_key)
     try:
-        resp = await client.aio.models.generate_content(
+        resp = await asyncio.wait_for(client.aio.models.generate_content(
             model=s.gemini_model,
             contents=user,
             config=genai_types.GenerateContentConfig(
@@ -43,7 +45,10 @@ async def _gemini[T: BaseModel](system: str, user: str, schema: type[T]) -> T | 
                 response_mime_type="application/json",
                 response_json_schema=schema.model_json_schema(),
             ),
-        )
+        ), timeout=90)
+    except TimeoutError:
+        log.warning("gemini_timeout", model=s.gemini_model)
+        return None
     except genai_errors.ClientError as exc:  # 4xx: clave inválida, cuota del plan gratis agotada (429)...
         log.warning("gemini_client_error", code=exc.code, message=str(exc)[:300])
         return None

@@ -1,0 +1,10 @@
+.env
+*.db
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+backend/generated/
+backend/.playwright/
+node_modules/
+.next/

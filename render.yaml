@@ -1,0 +1,65 @@
+# Blueprint de Render: New > Blueprint > selecciona este repo.
+# Base de datos: Neon (pon su URL en DATABASE_URL). Render despliega solo en cada push a main.
+services:
+  - type: web
+    name: jobhunter-api
+    runtime: docker
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    region: virginia
+    # El plan gratuito se duerme tras 15 min sin tráfico y detendría la búsqueda cada 2 h.
+    plan: starter
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: API_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY # opcional
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: TELEGRAM_WEBHOOK_URL
+        sync: false # https://jobhunter-api.onrender.com/telegram/webhook
+      - key: TELEGRAM_WEBHOOK_SECRET
+        generateValue: true
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: PROFILE_EMAIL
+        sync: false
+      - key: PROFILE_PHONE
+        sync: false
+      - key: PROFILE_LINKEDIN
+        sync: false
+      - key: CORS_ORIGINS
+        value: '["https://jobhunter-web.onrender.com"]'
+
+  - type: web
+    name: jobhunter-web
+    runtime: docker
+    dockerContext: ./frontend
+    dockerfilePath: ./frontend/Dockerfile
+    region: virginia
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: API_URL
+        sync: false # https://jobhunter-api.onrender.com
+      - key: API_KEY
+        fromService:
+          type: web
+          name: jobhunter-api
+          envVarKey: API_KEY
+      - key: DASHBOARD_USER
+        sync: false
+      - key: DASHBOARD_PASSWORD
+        sync: false

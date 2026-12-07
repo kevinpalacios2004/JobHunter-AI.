@@ -33,27 +33,52 @@ def engine_label() -> str:
     return f"gemini:{s.gemini_model}" if provider == "gemini" else f"claude:{s.claude_model}" if provider else "heuristico"
 
 
+# El plan gratis de Gemini limita las solicitudes por minuto: se espacian las llamadas
+# y, si aun así llega un 429, se espera y se reintenta una vez.
+_gemini_lock = asyncio.Lock()
+_gemini_last_call = 0.0
+
+
+async def _gemini_pace() -> None:
+    global _gemini_last_call
+    async with _gemini_lock:
+        loop = asyncio.get_running_loop()
+        wait = _gemini_last_call + get_settings().gemini_min_interval_seconds - loop.time()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _gemini_last_call = loop.time()
+
+
 async def _gemini[T: BaseModel](system: str, user: str, schema: type[T]) -> T | None:
     s = get_settings()
     client = genai.Client(api_key=s.gemini_api_key)
-    try:
-        resp = await asyncio.wait_for(client.aio.models.generate_content(
-            model=s.gemini_model,
-            contents=user,
-            config=genai_types.GenerateContentConfig(
-                system_instruction=system,
-                response_mime_type="application/json",
-                response_json_schema=schema.model_json_schema(),
-            ),
-        ), timeout=90)
-    except TimeoutError:
-        log.warning("gemini_timeout", model=s.gemini_model)
-        return None
-    except genai_errors.ClientError as exc:  # 4xx: clave inválida, cuota del plan gratis agotada (429)...
-        log.warning("gemini_client_error", code=exc.code, message=str(exc)[:300])
-        return None
-    except genai_errors.APIError as exc:
-        log.error("gemini_api_error", code=getattr(exc, "code", None), message=str(exc)[:300])
+    config = genai_types.GenerateContentConfig(
+        system_instruction=system,
+        response_mime_type="application/json",
+        response_json_schema=schema.model_json_schema(),
+    )
+    resp = None
+    for attempt in range(2):
+        await _gemini_pace()
+        try:
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(model=s.gemini_model, contents=user, config=config), timeout=90
+            )
+            break
+        except TimeoutError:
+            log.warning("gemini_timeout", model=s.gemini_model)
+            return None
+        except genai_errors.ClientError as exc:  # 4xx: clave inválida, cuota del plan gratis agotada (429)...
+            if exc.code == 429 and attempt == 0:
+                log.info("gemini_rate_limited_retrying")
+                await asyncio.sleep(s.gemini_retry_after_seconds)
+                continue
+            log.warning("gemini_client_error", code=exc.code, message=str(exc)[:300])
+            return None
+        except genai_errors.APIError as exc:
+            log.error("gemini_api_error", code=getattr(exc, "code", None), message=str(exc)[:300])
+            return None
+    if resp is None:
         return None
     try:
         return schema.model_validate_json(resp.text or "")

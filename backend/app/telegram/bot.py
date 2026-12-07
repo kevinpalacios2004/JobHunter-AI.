@@ -10,16 +10,24 @@ from pathlib import Path
 from sqlalchemy import select
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Update
 from telegram.constants import ParseMode
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.security import is_authorized_chat
 from app.db.models import Application as AppModel
-from app.db.models import Job, JobStatus
+from app.db.models import ApplicationStatus, Job, JobStatus
 from app.db.session import SessionLocal
 from app.services.applications import mark_submitted, prepare_application, submit_application
 from app.services.documents import get_or_generate
+from app.services.email_apply import contact_email, get_base_cv, save_base_cv, send_application_email
 from app.services.learning import record_feedback
 
 log = get_logger(__name__)
@@ -110,7 +118,7 @@ async def cmd_start(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(f"Tu chat id es {chat_id}. Ponlo en TELEGRAM_CHAT_ID para activar el bot.")
         return
     await update.message.reply_text(
-        "🤖 JobHunter AI activo.\n/buscar - buscar vacantes ahora\n/resumen - estadísticas\n/informe - informe de mercado"
+        "🤖 JobHunter AI activo.\nEnvíame tu hoja de vida en PDF para actualizarla.\n/buscar - buscar vacantes ahora\n/resumen - estadísticas\n/informe - informe de mercado"
     )
 
 
@@ -183,19 +191,51 @@ async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
                 await send_text("💡 <b>Recomendaciones</b>\n" + "\n".join(f"• {esc(r)}" for r in job.analysis.recommendations[:5]))
 
         elif action == "apply":
-            await query.message.reply_text("⏳ Preparando CV, carta, correo y mensaje de LinkedIn...")
+            done = await session.scalar(select(AppModel).where(AppModel.job_id == job.id,
+                                                               AppModel.status == ApplicationStatus.SUBMITTED))
+            if done:
+                await query.message.reply_text(f"Ya te postulaste a {job.title}. No envío nada otra vez.")
+                return
+            await query.edit_message_reply_markup(None)  # evita un segundo toque mientras se envía
+            await query.message.reply_text("⏳ Preparando tu postulación...")
             app = await prepare_application(session, job)
             await session.commit()
             d = app.documents
-            await _send_files(chat_id, d["files"], ["cv_pdf", "cv_docx", "cover_letter_docx"])
-            await send_text(
-                f"✉️ <b>Correo</b>\n<b>Asunto:</b> {esc(d['application_email_subject'])}\n{esc(d['application_email_body'])}\n\n"
-                f"💬 <b>Mensaje de LinkedIn</b>\n{esc(d['linkedin_message'])}\n\n"
-                "🎯 <b>Preparación de entrevista</b>\n" + "\n".join(f"• {esc(q)}" for q in d["interview_prep"][:8])
-            )
-            await query.message.reply_text(
-                "Documentos listos. Nada se ha enviado todavía. ¿Cómo quieres seguir?", reply_markup=submit_keyboard(job)
-            )
+            to = contact_email(job)
+            if to:
+                try:
+                    cv = await get_base_cv(session)
+                    await send_application_email(to, d["application_email_subject"], d["application_email_body"],
+                                                 cv, d["files"].get("cv_pdf"))
+                except Exception as exc:  # noqa: BLE001 - se informa en Telegram
+                    log.error("application_email_failed", job_id=job.id, error=str(exc))
+                    app.status = ApplicationStatus.NEEDS_REVIEW
+                    app.notes = f"Error enviando a {to}: {exc}"
+                    await session.commit()
+                    await query.message.reply_text(f"⚠️ No pude enviar el correo a {to}: {exc}",
+                                                   reply_markup=submit_keyboard(job))
+                    return
+                mark_submitted(app)
+                app.notes = f"Enviada por correo a {to}"
+                await session.commit()
+                await send_text(
+                    f"✅ <b>Postulación enviada</b> a {esc(to)} con tu hoja de vida.\n"
+                    f"<b>Asunto:</b> {esc(d['application_email_subject'])}\n"
+                    "Tienes la copia en Enviados de tu Gmail."
+                )
+            else:
+                await _send_files(chat_id, d["files"], ["cv_pdf", "cover_letter_docx"])
+                await send_text(
+                    "ℹ️ Esta vacante no publica un correo de contacto, así que se postula en el portal. "
+                    "Te dejo el texto listo para pegar.\n\n"
+                    f"✉️ <b>Mensaje</b>\n{esc(d['application_email_body'])}\n\n"
+                    f"💬 <b>LinkedIn</b>\n{esc(d['linkedin_message'])}"
+                )
+                await query.message.reply_text("Cuando termines en el portal, toca YA ME POSTULÉ.",
+                                               reply_markup=submit_keyboard(job))
+            if d.get("interview_prep"):
+                await send_text("🎯 <b>Preparación de entrevista</b>\n" +
+                                "\n".join(f"• {esc(q)}" for q in d["interview_prep"][:6]))
 
         elif action in ("submit", "sent"):
             app = await session.scalar(select(AppModel).where(AppModel.job_id == job.id))
@@ -217,6 +257,24 @@ async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
                         await _app.bot.send_photo(chat_id, fh)
 
 
+async def on_document(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    """Si me envías un PDF, lo guardo como tu hoja de vida para adjuntarla al postular."""
+    if not _authorized(update):
+        return
+    doc = update.message.document
+    if not doc or doc.mime_type != "application/pdf":
+        await update.message.reply_text("Envíame tu hoja de vida en PDF.")
+        return
+    if doc.file_size and doc.file_size > 10 * 1024 * 1024:
+        await update.message.reply_text("El PDF pesa más de 10 MB; envíame uno más liviano.")
+        return
+    data = bytes(await (await doc.get_file()).download_as_bytearray())
+    async with SessionLocal() as session:
+        await save_base_cv(session, doc.file_name or "Hoja_de_vida.pdf", data)
+        await session.commit()
+    await update.message.reply_text("📎 Guardé tu hoja de vida. La adjuntaré cuando toques POSTULARME.")
+
+
 def build_application() -> Application:
     s = get_settings()
     builder = Application.builder().token(s.telegram_bot_token)
@@ -228,6 +286,7 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("resumen", cmd_summary))
     application.add_handler(CommandHandler("informe", cmd_report))
     application.add_handler(CallbackQueryHandler(on_button))
+    application.add_handler(MessageHandler(filters.Document.ALL, on_document))
 
     async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         log.error("telegram_handler_error", error=str(context.error))

@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     llm_provider: str = "auto"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"  # rápido y en el plan gratis (verificado dic-2026)
+    gemini_min_interval_seconds: float = 5.0  # ~12 por minuto, dentro del plan gratis
+    gemini_retry_after_seconds: float = 30.0
     anthropic_api_key: str = ""
     claude_model: str = "claude-opus-5-5"
     claude_effort: str = "medium"

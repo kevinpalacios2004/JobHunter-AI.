@@ -114,3 +114,11 @@ CREATE TABLE job_analyses (
 
 CREATE INDEX ix_job_analyses_score ON job_analyses (score);
 
+
+-- Archivos privados (hoja de vida base). No se guardan en el repo público.
+CREATE TABLE IF NOT EXISTS stored_files (
+    key VARCHAR(50) PRIMARY KEY,
+    filename VARCHAR(200) NOT NULL,
+    content BYTEA NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

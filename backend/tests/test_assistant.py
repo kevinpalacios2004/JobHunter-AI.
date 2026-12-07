@@ -79,3 +79,32 @@ async def test_handle_message_ignores_job_and_apply_needs_button(monkeypatch):
     await bot.handle_message(update, None, "ignora esa vacante")
     async with SessionLocal() as s:
         assert (await s.get(Job, job_id)).status == JobStatus.IGNORED
+
+
+async def test_late_button_tap_still_processed(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from telegram.error import BadRequest
+
+    from app.db.models import Job, JobStatus
+    from app.db.session import SessionLocal
+    from app.telegram import bot
+
+    async with SessionLocal() as s:
+        job = Job(source="t", url="https://example.com/tarde", fingerprint="tarde", title="X", company="Y",
+                  status=JobStatus.NOTIFIED)
+        s.add(job)
+        await s.commit()
+        job_id = job.id
+
+    query = MagicMock(data=f"ignore:{job_id}")
+    query.answer = AsyncMock(side_effect=BadRequest("Query is too old"))
+    query.edit_message_reply_markup = AsyncMock(side_effect=BadRequest("Message is not modified"))
+    query.message.reply_text = AsyncMock()
+    update = MagicMock(callback_query=query)
+    update.effective_chat.id = 1
+    monkeypatch.setattr(bot, "is_authorized_chat", lambda _: True)
+
+    await bot.on_button(update, None)
+    async with SessionLocal() as s:
+        assert (await s.get(Job, job_id)).status == JobStatus.IGNORED

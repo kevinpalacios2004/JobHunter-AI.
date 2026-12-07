@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlalchemy import select
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Update
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -33,6 +34,7 @@ from app.services.learning import record_feedback
 log = get_logger(__name__)
 _app: Application | None = None
 _background: set[asyncio.Task] = set()
+_job_locks: dict[str, asyncio.Lock] = {}  # evita procesar dos toques de la misma vacante a la vez
 
 
 def esc(v) -> str:
@@ -160,6 +162,13 @@ async def cmd_report(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
     await send_weekly_report()
 
 
+async def _remove_buttons(query) -> None:
+    try:
+        await query.edit_message_reply_markup(None)
+    except BadRequest:
+        pass  # ya no tenía botones (toque repetido)
+
+
 async def _ignore(session, job: Job) -> None:
     job.status = JobStatus.IGNORED
     await record_feedback(session, job, "ignore")
@@ -182,9 +191,14 @@ async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         await query.answer("No autorizado")
         return
     action, _, raw_id = (query.data or "").partition(":")
-    await query.answer()
+    try:
+        await query.answer()
+    except BadRequest:
+        # El servidor gratis se duerme: al despertar, Telegram entrega los toques viejos y ya no
+        # acepta "answer". No pasa nada: igual se procesa lo que tocaste.
+        log.info("telegram_late_callback", action=action)
     chat_id = update.effective_chat.id
-    async with SessionLocal() as session:
+    async with _job_locks.setdefault(raw_id, asyncio.Lock()), SessionLocal() as session:
         job = await session.get(Job, int(raw_id))
         if not job:
             await query.message.reply_text("La vacante ya no existe.")
@@ -192,7 +206,7 @@ async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
 
         if action == "ignore":
             await _ignore(session, job)
-            await query.edit_message_reply_markup(None)
+            await _remove_buttons(query)
             await query.message.reply_text(f"🗑️ Ignorada: {job.title}. Ajusté tus preferencias.")
 
         elif action == "cv":
@@ -204,7 +218,7 @@ async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
             if done:
                 await query.message.reply_text(f"Ya te postulaste a {job.title}. No envío nada otra vez.")
                 return
-            await query.edit_message_reply_markup(None)  # evita un segundo toque mientras se envía
+            await _remove_buttons(query)  # evita un segundo toque mientras se envía
             await query.message.reply_text("⏳ Preparando tu postulación...")
             app = await prepare_application(session, job)
             await session.commit()
@@ -258,7 +272,7 @@ async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
             if action == "sent":
                 mark_submitted(app)
                 await session.commit()
-                await query.edit_message_reply_markup(None)
+                await _remove_buttons(query)
                 await query.message.reply_text(f"📨 Registrada como enviada: {job.company} - {job.title}")
             else:
                 await query.message.reply_text("🚀 Abriendo el formulario...")

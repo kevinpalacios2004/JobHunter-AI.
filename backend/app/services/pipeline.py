@@ -83,6 +83,7 @@ async def run_source(scraper, queries: list[str], max_pages: int) -> list[JobPos
         try:
             postings = await scraper.search(queries, max_pages)
             run.found = len(postings)
+            log.info("scraper_done", source=scraper.name, found=len(postings))
             return postings
         except Exception as exc:  # una fuente caída no detiene las demás
             run.error = f"{type(exc).__name__}: {exc}"[:2000]

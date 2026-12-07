@@ -11,7 +11,7 @@ documentos y lleva el registro de tus postulaciones en un dashboard.
 
 | Módulo | Estado |
 |---|---|
-| 1. Buscador: Torre (API), Computrabajo y Elempleo (Playwright), LinkedIn/Indeed/Glassdoor vía alertas de Gmail | ✅ |
+| 1. Buscador: Computrabajo y Elempleo (HTML + JSON-LD), LinkedIn/Indeed/Glassdoor vía alertas de Gmail | ✅ |
 | 2. Análisis ATS: puntaje, requisitos, fortalezas, debilidades, palabras faltantes, recomendaciones | ✅ |
 | 3. CV ATS (PDF y DOCX), carta, correo, mensaje de LinkedIn, preparación de entrevista; 4 enfoques | ✅ |
 | 4. Bot de Telegram con botones | ✅ |
@@ -20,7 +20,7 @@ documentos y lleva el registro de tus postulaciones en un dashboard.
 | 7. Seguimiento de correos (entrevistas, pruebas, rechazos, reclutadores) | ✅ |
 | 8. Informe semanal de mercado (lunes 7:00 a. m.) | ✅ |
 | 9. Aprendizaje de tus POSTULARME/IGNORAR | ✅ |
-| Magneto, Glassdoor directo, Pinecone, Clerk, Azure | Fase 2 (ver arquitectura) |
+| Torre (su API pública cambió), Magneto, Glassdoor directo, Pinecone, Clerk, Azure | Fase 2 (ver arquitectura) |
 
 ## Estructura
 

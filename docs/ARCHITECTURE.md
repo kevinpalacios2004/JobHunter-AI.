@@ -7,9 +7,9 @@
                     ▼                                                         │
 ┌──────────────────────────────┐   ┌──────────────┐   ┌──────────────────┐   │
 │ Fuentes                      │──▶│ Pipeline     │──▶│ Motor ATS        │   │
-│ • Torre (API pública)        │   │ dedupe por   │   │ 1. heurístico    │   │
-│ • Computrabajo (Playwright)  │   │ URL + huella │   │ 2. Claude (JSON  │   │
-│ • Elempleo (Playwright)      │   │ (cargo,      │   │    validado)     │   │
+│ • Torre (desactivado)        │   │ dedupe por   │   │ 1. heurístico    │   │
+│ • Computrabajo (HTML+JSON-LD)│   │ URL + huella │   │ 2. Claude (JSON  │   │
+│ • Elempleo (HTML+JSON-LD)    │   │ (cargo,      │   │    validado)     │   │
 │ • Gmail: alertas de LinkedIn,│   │  empresa,    │   │ 3. + aprendizaje │   │
 │   Indeed y Glassdoor (IMAP)  │   │  ciudad)     │   └────────┬─────────┘   │
 └──────────────────────────────┘   └──────────────┘            │             │

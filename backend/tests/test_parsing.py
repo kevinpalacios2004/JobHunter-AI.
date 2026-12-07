@@ -56,3 +56,26 @@ def test_torre_parse():
     job = TorreScraper().parse({"id": "abc", "objective": "Firmware Engineer", "remote": True,
                                 "organizations": [{"name": "Acme"}], "compensation": {"data": {"currency": "USD", "minAmount": 1000}}})
     assert job.url == "https://torre.ai/post/abc" and job.modality == "Remoto" and job.salary_text.startswith("USD 1,000")
+
+
+def test_portal_link_extraction():
+    from app.scrapers.computrabajo import ComputrabajoScraper
+    from app.scrapers.elempleo import ElempleoScraper
+
+    ct = ComputrabajoScraper().extract_links(
+        '<article><h2><a href="/ofertas-de-trabajo/oferta-de-trabajo-de-aprendiz-74A5#lc=x">A</a></h2></article>'
+        '<a href="/empresas/x">otra</a>')
+    assert ct == ["https://co.computrabajo.com/ofertas-de-trabajo/oferta-de-trabajo-de-aprendiz-74A5"]
+    ee = ElempleoScraper().extract_links(
+        '<a href="/co/ofertas-trabajo/lider-188">L</a><a href="/co/ofertas-trabajo/lider-188">L</a>'
+        '<a href="https://web.whatsapp.com/send?text=https://www.elempleo.com/co/ofertas-trabajo/lider-188">w</a>')
+    assert ee == ["https://www.elempleo.com/co/ofertas-trabajo/lider-188"]
+
+
+def test_computrabajo_jsonld_graph_with_country_and_single_value_salary():
+    html = """<script type="application/ld+json">{"@graph":[{"@type":"Organization"},{"@type":"JobPosting",
+    "title":"Aprendiz Telecomunicaciones","hiringOrganization":{"name":"COMWARE S.A"},
+    "jobLocation":{"address":{"addressLocality":"Antioquia","addressRegion":"Medellín","addressCountry":"Colombia"}},
+    "baseSalary":{"currency":"COP","value":{"value":1750905,"unitText":"MONTH"}},"datePosted":"2026-12-04"}]}</script>"""
+    job = jobposting_from_jsonld("computrabajo", "u", extract_jsonld_jobposting(html))
+    assert job.company == "COMWARE S.A" and job.salary_text == "$1.750.905" and "Medellín" in job.location

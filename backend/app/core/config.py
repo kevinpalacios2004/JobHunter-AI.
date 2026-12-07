@@ -45,7 +45,8 @@ class Settings(BaseSettings):
     timezone: str = "America/Bogota"
 
     # Scrapers
-    enabled_sources: list[str] = ["torre", "computrabajo", "elempleo", "gmail_alerts"]
+    # "torre" quedó fuera: su API pública cambió (dic-2026) y ahora responde 400 sin sesión
+    enabled_sources: list[str] = ["computrabajo", "elempleo", "gmail_alerts"]
     scraper_max_pages: int = 2
     scraper_delay_seconds: float = 3.0
     search_queries: list[str] = [

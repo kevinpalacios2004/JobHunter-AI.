@@ -8,6 +8,9 @@ import structlog
 
 def setup_logging(level: str = "INFO", json_logs: bool = True) -> None:
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=level.upper())
+    # httpx registra cada URL a nivel INFO, y las de Telegram llevan el token del bot.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     processors = [
         structlog.contextvars.merge_contextvars,
         structlog.processors.add_log_level,

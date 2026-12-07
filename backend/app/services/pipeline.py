@@ -102,15 +102,22 @@ async def run_search_cycle() -> dict:
         from app.telegram.bot import notify_job  # import tardío para evitar ciclos
 
         settings = get_settings()
-        all_postings: list[JobPosting] = []
+        found = new = notified = 0
+        # Se guarda tras cada fuente: si el servidor se reinicia o se duerme a mitad
+        # del ciclo, lo ya encontrado no se pierde y se analiza en el siguiente ciclo.
         for scraper in get_scrapers(settings.enabled_sources):
-            all_postings += await run_source(scraper, settings.search_queries, settings.scraper_max_pages)
+            postings = await run_source(scraper, settings.search_queries, settings.scraper_max_pages)
+            found += len(postings)
+            async with SessionLocal() as session:
+                new += len(await save_new_jobs(session, postings))
+                await session.commit()
 
-        notified = 0
         async with SessionLocal() as session:
-            new_jobs = await save_new_jobs(session, all_postings)
-            await session.commit()
-            for job in new_jobs:
+            pending = (await session.scalars(
+                select(Job).outerjoin(JobAnalysis).where(JobAnalysis.id.is_(None), Job.status == JobStatus.NEW)
+                .order_by(Job.id)
+            )).all()
+            for job in pending:
                 analysis = await analyze_job(session, job)
                 if analysis.score >= settings.notify_min_score or (job.is_target_company and analysis.score >= 40):
                     if await notify_job(job):
@@ -119,6 +126,6 @@ async def run_search_cycle() -> dict:
                 else:
                     job.status = JobStatus.DISCARDED
                 await session.commit()
-        summary = {"found": len(all_postings), "new": len(new_jobs), "notified": notified}
+        summary = {"found": found, "new": new, "analyzed": len(pending), "notified": notified}
         log.info("search_cycle_done", **summary)
         return summary

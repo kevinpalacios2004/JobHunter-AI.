@@ -117,6 +117,38 @@ async def _claude[T: BaseModel](system: str, user: str, schema: type[T]) -> T | 
     return message.parsed_output
 
 
+async def transcribe(audio: bytes, mime_type: str = "audio/ogg") -> str | None:
+    """Transcribe una nota de voz con Gemini (las notas de Telegram son OGG/Opus). Solo Gemini acepta audio aquí."""
+    s = get_settings()
+    if active_provider() != "gemini":
+        return None
+    client = genai.Client(api_key=s.gemini_api_key)
+    contents = [
+        genai_types.Part.from_bytes(data=audio, mime_type=mime_type),
+        "Transcribe literalmente esta nota de voz en español. Devuelve solo el texto, sin comentarios.",
+    ]
+    for attempt in range(2):
+        await _gemini_pace()
+        try:
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(model=s.gemini_model, contents=contents), timeout=90
+            )
+            return (resp.text or "").strip() or None
+        except TimeoutError:
+            log.warning("gemini_transcribe_timeout")
+            return None
+        except genai_errors.ClientError as exc:
+            if exc.code == 429 and attempt == 0:
+                await asyncio.sleep(s.gemini_retry_after_seconds)
+                continue
+            log.warning("gemini_transcribe_error", code=exc.code, message=str(exc)[:300])
+            return None
+        except genai_errors.APIError as exc:
+            log.error("gemini_transcribe_api_error", code=getattr(exc, "code", None), message=str(exc)[:300])
+            return None
+    return None
+
+
 async def structured[T: BaseModel](system: str, user: str, schema: type[T]) -> T | None:
     provider = active_provider()
     if provider == "gemini":

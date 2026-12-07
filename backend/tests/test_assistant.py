@@ -21,3 +21,12 @@ async def test_answer_uses_context_and_history(monkeypatch):
 async def test_answer_without_ai(monkeypatch):
     monkeypatch.setattr(llm, "active_provider", lambda: None)
     assert "/buscar" in await assistant.answer("hola")
+
+
+def test_voice_intent():
+    from app.telegram.bot import voice_intent
+
+    assert voice_intent("Búscame vacantes nuevas") == "buscar"
+    assert voice_intent("dame el resumen") == "resumen"
+    assert voice_intent("mándame el informe de mercado") == "informe"
+    assert voice_intent("¿qué me pueden preguntar en una entrevista de automatización industrial?") is None

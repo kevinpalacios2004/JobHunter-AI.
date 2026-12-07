@@ -5,6 +5,8 @@ Desarrollo: polling (si TELEGRAM_WEBHOOK_URL está vacío)."""
 
 import asyncio
 import html
+import re
+import unicodedata
 from pathlib import Path
 
 from sqlalchemy import select
@@ -118,7 +120,7 @@ async def cmd_start(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(f"Tu chat id es {chat_id}. Ponlo en TELEGRAM_CHAT_ID para activar el bot.")
         return
     await update.message.reply_text(
-        "🤖 JobHunter AI activo. Pregúntame lo que quieras, como en un chat normal.\nEnvíame tu hoja de vida en PDF para actualizarla.\n/buscar - buscar vacantes ahora\n/resumen - estadísticas\n/informe - informe de mercado"
+        "🤖 JobHunter AI activo. Pregúntame lo que quieras, por texto o nota de voz.\nEnvíame tu hoja de vida en PDF para actualizarla.\n/buscar - buscar vacantes ahora\n/resumen - estadísticas\n/informe - informe de mercado"
     )
 
 
@@ -292,6 +294,55 @@ async def on_text(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(reply[i:i + 4000])
 
 
+def voice_intent(text: str) -> str | None:
+    """Comando que pides con la voz ("busca vacantes", "dame el resumen"...), o None si es una pregunta."""
+    t = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
+    words = re.findall(r"[a-z]+", t)
+    if len(words) > 12:
+        return None  # una frase larga es una pregunta, no un comando
+    if any(w in ("busca", "buscar", "buscame", "busqueda") for w in words):
+        return "buscar"
+    if any(w in ("resumen", "estadisticas") for w in words):
+        return "resumen"
+    if any(w in ("informe", "reporte") for w in words):
+        return "informe"
+    return None
+
+
+async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Notas de voz: se transcriben con Gemini y se tratan como un mensaje o un comando."""
+    if not _authorized(update) or not update.message:
+        return
+    media = update.message.voice or update.message.audio
+    if not media:
+        return
+    if media.duration and media.duration > 300:
+        await update.message.reply_text("La nota dura más de 5 minutos; mándamela más corta.")
+        return
+    from app.services import llm
+
+    await update.message.chat.send_action("typing")
+    audio = bytes(await (await media.get_file()).download_as_bytearray())
+    text = await llm.transcribe(audio, media.mime_type or "audio/ogg")
+    if not text:
+        await update.message.reply_text("No pude entender la nota de voz. ¿Me la repites o me la escribes?")
+        return
+    await update.message.reply_text(f"🎙️ Entendí: {text}")
+    intent = voice_intent(text)
+    if intent == "buscar":
+        await cmd_search(update, context)
+    elif intent == "resumen":
+        await cmd_summary(update, context)
+    elif intent == "informe":
+        await cmd_report(update, context)
+    else:
+        from app.services.assistant import answer
+
+        reply = await answer(text)
+        for i in range(0, len(reply), 4000):
+            await update.message.reply_text(reply[i:i + 4000])
+
+
 def build_application() -> Application:
     s = get_settings()
     builder = Application.builder().token(s.telegram_bot_token)
@@ -305,6 +356,7 @@ def build_application() -> Application:
     application.add_handler(CallbackQueryHandler(on_button))
     application.add_handler(MessageHandler(filters.Document.ALL, on_document))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    application.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, on_voice))
 
     async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         log.error("telegram_handler_error", error=str(context.error))

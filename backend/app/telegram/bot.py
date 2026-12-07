@@ -8,7 +8,7 @@ import html
 from pathlib import Path
 
 from sqlalchemy import select
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Update
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -224,7 +224,12 @@ async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
                     "Tienes la copia en Enviados de tu Gmail."
                 )
             else:
-                await _send_files(chat_id, d["files"], ["cv_pdf", "cover_letter_docx"])
+                cv = await get_base_cv(session)
+                if cv:
+                    await _app.bot.send_document(chat_id, InputFile(cv.content, filename=cv.filename))
+                    await _send_files(chat_id, d["files"], ["cover_letter_docx"])
+                else:
+                    await _send_files(chat_id, d["files"], ["cv_pdf", "cover_letter_docx"])
                 await send_text(
                     "ℹ️ Esta vacante no publica un correo de contacto, así que se postula en el portal. "
                     "Te dejo el texto listo para pegar.\n\n"
@@ -297,6 +302,31 @@ def build_application() -> Application:
     return application
 
 
+BOT_DESCRIPTION = (
+    "🤖 JobHunter AI: tu agente personal de empleo 24/7.\n"
+    "Busco vacantes de ingeniería electrónica, embebidos, IoT, automatización y energías renovables "
+    "en Antioquia y remoto, calculo tu compatibilidad ATS y preparo tu CV y carta para cada oferta.\n"
+    "Nada se envía sin tu autorización. ✅"
+)
+BOT_SHORT_DESCRIPTION = "Agente IA que busca vacantes y te prepara para cada postulación. 🔎⚡"
+BOT_COMMANDS = [
+    BotCommand("buscar", "Buscar vacantes ahora"),
+    BotCommand("resumen", "Ver estadísticas"),
+    BotCommand("informe", "Informe de mercado"),
+    BotCommand("start", "Ayuda"),
+]
+
+
+async def _set_profile(bot) -> None:
+    """Descripción, texto corto y menú de comandos del bot. Si falla, el bot sigue funcionando."""
+    try:
+        await bot.set_my_description(BOT_DESCRIPTION)
+        await bot.set_my_short_description(BOT_SHORT_DESCRIPTION)
+        await bot.set_my_commands(BOT_COMMANDS)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("telegram_profile_failed", error=str(exc)[:200])
+
+
 async def start_bot() -> None:
     global _app
     s = get_settings()
@@ -306,6 +336,7 @@ async def start_bot() -> None:
     _app = build_application()
     await _app.initialize()
     await _app.start()
+    await _set_profile(_app.bot)
     if s.telegram_webhook_url:
         await _app.bot.set_webhook(url=s.telegram_webhook_url, secret_token=s.telegram_webhook_secret or None,
                                    allowed_updates=["message", "callback_query"])

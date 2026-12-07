@@ -122,3 +122,10 @@ CREATE TABLE IF NOT EXISTS stored_files (
     content BYTEA NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Preferencias cambiadas desde Telegram (búsquedas extra, puntaje mínimo).
+CREATE TABLE IF NOT EXISTS user_settings (
+    key VARCHAR(50) PRIMARY KEY,
+    value JSON NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

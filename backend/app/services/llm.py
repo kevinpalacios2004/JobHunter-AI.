@@ -75,7 +75,10 @@ async def _gemini[T: BaseModel](system: str, user: str, schema: type[T]) -> T | 
                 continue
             log.warning("gemini_client_error", code=exc.code, message=str(exc)[:300])
             return None
-        except genai_errors.APIError as exc:
+        except genai_errors.APIError as exc:  # 5xx: "high demand" suele pasar en segundos
+            if getattr(exc, "code", None) in (500, 503) and attempt == 0:
+                await asyncio.sleep(5)
+                continue
             log.error("gemini_api_error", code=getattr(exc, "code", None), message=str(exc)[:300])
             return None
     if resp is None:
@@ -144,6 +147,9 @@ async def transcribe(audio: bytes, mime_type: str = "audio/ogg") -> str | None:
             log.warning("gemini_transcribe_error", code=exc.code, message=str(exc)[:300])
             return None
         except genai_errors.APIError as exc:
+            if getattr(exc, "code", None) in (500, 503) and attempt == 0:
+                await asyncio.sleep(5)
+                continue
             log.error("gemini_transcribe_api_error", code=getattr(exc, "code", None), message=str(exc)[:300])
             return None
     return None

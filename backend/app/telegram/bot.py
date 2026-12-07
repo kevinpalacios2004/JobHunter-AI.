@@ -5,8 +5,6 @@ Desarrollo: polling (si TELEGRAM_WEBHOOK_URL está vacío)."""
 
 import asyncio
 import html
-import re
-import unicodedata
 from pathlib import Path
 
 from sqlalchemy import select
@@ -162,6 +160,22 @@ async def cmd_report(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
     await send_weekly_report()
 
 
+async def _ignore(session, job: Job) -> None:
+    job.status = JobStatus.IGNORED
+    await record_feedback(session, job, "ignore")
+    await session.commit()
+
+
+async def _send_cv(session, job: Job, chat_id, message) -> None:
+    await message.reply_text("📄 Generando tu CV optimizado para esta vacante...")
+    _, files = await get_or_generate(job)
+    await record_feedback(session, job, "view_cv")
+    await session.commit()
+    await _send_files(chat_id, files, ["cv_pdf", "cv_docx"])
+    if job.analysis and job.analysis.recommendations:
+        await send_text("💡 <b>Recomendaciones</b>\n" + "\n".join(f"• {esc(r)}" for r in job.analysis.recommendations[:5]))
+
+
 async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not _authorized(update):
@@ -177,20 +191,12 @@ async def on_button(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
             return
 
         if action == "ignore":
-            job.status = JobStatus.IGNORED
-            await record_feedback(session, job, "ignore")
-            await session.commit()
+            await _ignore(session, job)
             await query.edit_message_reply_markup(None)
             await query.message.reply_text(f"🗑️ Ignorada: {job.title}. Ajusté tus preferencias.")
 
         elif action == "cv":
-            await query.message.reply_text("📄 Generando tu CV optimizado para esta vacante...")
-            docs, files = await get_or_generate(job)
-            await record_feedback(session, job, "view_cv")
-            await session.commit()
-            await _send_files(chat_id, files, ["cv_pdf", "cv_docx"])
-            if job.analysis and job.analysis.recommendations:
-                await send_text("💡 <b>Recomendaciones</b>\n" + "\n".join(f"• {esc(r)}" for r in job.analysis.recommendations[:5]))
+            await _send_cv(session, job, chat_id, query.message)
 
         elif action == "apply":
             done = await session.scalar(select(AppModel).where(AppModel.job_id == job.id,
@@ -282,31 +288,77 @@ async def on_document(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("📎 Guardé tu hoja de vida. La adjuntaré cuando toques POSTULARME.")
 
 
-async def on_text(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-    """Cualquier mensaje que no sea un comando: conversación libre con la IA."""
+async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Cualquier mensaje que no sea un comando: conversación libre u orden en lenguaje natural."""
     if not _authorized(update) or not update.message or not update.message.text:
         return
-    from app.services.assistant import answer
-
-    await update.message.chat.send_action("typing")
-    reply = await answer(update.message.text)
-    for i in range(0, len(reply), 4000):
-        await update.message.reply_text(reply[i:i + 4000])
+    await handle_message(update, context, update.message.text)
 
 
-def voice_intent(text: str) -> str | None:
-    """Comando que pides con la voz ("busca vacantes", "dame el resumen"...), o None si es una pregunta."""
-    t = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
-    words = re.findall(r"[a-z]+", t)
-    if len(words) > 12:
-        return None  # una frase larga es una pregunta, no un comando
-    if any(w in ("busca", "buscar", "buscame", "busqueda") for w in words):
-        return "buscar"
-    if any(w in ("resumen", "estadisticas") for w in words):
-        return "resumen"
-    if any(w in ("informe", "reporte") for w in words):
-        return "informe"
-    return None
+async def _reply_long(message, text: str) -> None:
+    for i in range(0, len(text), 4000):
+        await message.reply_text(text[i:i + 4000])
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
+    """Entiende el mensaje con la IA y ejecuta la orden. Postularse siempre pide confirmar con el botón."""
+    from app.services import preferences
+    from app.services.assistant import interpret
+
+    message = update.message
+    await message.chat.send_action("typing")
+    act = await interpret(text)
+
+    if act.action == "search":
+        await cmd_search(update, context)
+        return
+    if act.action == "summary":
+        await cmd_summary(update, context)
+        return
+    if act.action == "report":
+        await cmd_report(update, context)
+        return
+
+    async with SessionLocal() as session:
+        if act.action in ("ignore_job", "show_cv", "apply_job"):
+            job = await session.get(Job, act.job_id) if act.job_id else None
+            if not job:
+                await message.reply_text("No encontré esa vacante. Dime el nombre o la empresa, o usa los botones del aviso.")
+                return
+            if act.action == "ignore_job":
+                await _ignore(session, job)
+                await message.reply_text(f"🗑️ Listo, ignoré: {job.title} ({job.company}). Ajusté tus preferencias.")
+            elif act.action == "show_cv":
+                await _send_cv(session, job, message.chat_id, message)
+            else:
+                await message.reply_text(format_job(job), parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+                                         reply_markup=job_keyboard(job.id))
+                await message.reply_text("Para que no se envíe nada por error, confirma tocando ✅ POSTULARME arriba.")
+            return
+
+        if act.action == "add_query" and act.query:
+            added = await preferences.add_query(session, act.query)
+            await session.commit()
+            await message.reply_text(f"🔎 Desde la próxima búsqueda también busco: {act.query}" if added
+                                     else f"Ya estaba buscando «{act.query}».")
+            return
+        if act.action == "remove_query" and act.query:
+            removed = await preferences.remove_query(session, act.query)
+            await session.commit()
+            await message.reply_text(f"Listo, ya no busco: {removed}" if removed
+                                     else f"No tengo ninguna búsqueda parecida a «{act.query}».")
+            return
+        if act.action == "list_queries":
+            queries = await preferences.search_queries(session)
+            await message.reply_text("🔎 Estoy buscando:\n" + "\n".join(f"• {q}" for q in queries))
+            return
+        if act.action == "set_min_score" and act.value is not None:
+            value = await preferences.set_notify_min_score(session, act.value)
+            await session.commit()
+            await message.reply_text(f"Listo, te aviso de vacantes con {value}% de compatibilidad o más.")
+            return
+
+    await _reply_long(message, act.reply)
 
 
 async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -328,19 +380,7 @@ async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("No pude entender la nota de voz. ¿Me la repites o me la escribes?")
         return
     await update.message.reply_text(f"🎙️ Entendí: {text}")
-    intent = voice_intent(text)
-    if intent == "buscar":
-        await cmd_search(update, context)
-    elif intent == "resumen":
-        await cmd_summary(update, context)
-    elif intent == "informe":
-        await cmd_report(update, context)
-    else:
-        from app.services.assistant import answer
-
-        reply = await answer(text)
-        for i in range(0, len(reply), 4000):
-            await update.message.reply_text(reply[i:i + 4000])
+    await handle_message(update, context, text)
 
 
 def build_application() -> Application:

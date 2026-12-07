@@ -12,7 +12,7 @@ from app.db.models import Job, JobAnalysis, JobStatus, SearchRun
 from app.db.session import SessionLocal
 from app.scrapers.base import JobPosting, parse_salary
 from app.scrapers.registry import get_scrapers
-from app.services import ats, llm
+from app.services import ats, llm, preferences
 from app.services.learning import learned_bonus
 
 log = get_logger(__name__)
@@ -103,10 +103,13 @@ async def run_search_cycle() -> dict:
 
         settings = get_settings()
         found = new = notified = 0
+        async with SessionLocal() as session:
+            queries = await preferences.search_queries(session)
+            min_score = await preferences.notify_min_score(session)
         # Se guarda tras cada fuente: si el servidor se reinicia o se duerme a mitad
         # del ciclo, lo ya encontrado no se pierde y se analiza en el siguiente ciclo.
         for scraper in get_scrapers(settings.enabled_sources):
-            postings = await run_source(scraper, settings.search_queries, settings.scraper_max_pages)
+            postings = await run_source(scraper, queries, settings.scraper_max_pages)
             found += len(postings)
             async with SessionLocal() as session:
                 new += len(await save_new_jobs(session, postings))
@@ -119,7 +122,7 @@ async def run_search_cycle() -> dict:
             )).all()
             for job in pending:
                 analysis = await analyze_job(session, job)
-                if analysis.score >= settings.notify_min_score or (job.is_target_company and analysis.score >= 40):
+                if analysis.score >= min_score or (job.is_target_company and analysis.score >= 40):
                     if await notify_job(job):
                         job.status = JobStatus.NOTIFIED
                         notified += 1

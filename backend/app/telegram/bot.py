@@ -118,7 +118,7 @@ async def cmd_start(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(f"Tu chat id es {chat_id}. Ponlo en TELEGRAM_CHAT_ID para activar el bot.")
         return
     await update.message.reply_text(
-        "🤖 JobHunter AI activo.\nEnvíame tu hoja de vida en PDF para actualizarla.\n/buscar - buscar vacantes ahora\n/resumen - estadísticas\n/informe - informe de mercado"
+        "🤖 JobHunter AI activo. Pregúntame lo que quieras, como en un chat normal.\nEnvíame tu hoja de vida en PDF para actualizarla.\n/buscar - buscar vacantes ahora\n/resumen - estadísticas\n/informe - informe de mercado"
     )
 
 
@@ -280,6 +280,18 @@ async def on_document(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("📎 Guardé tu hoja de vida. La adjuntaré cuando toques POSTULARME.")
 
 
+async def on_text(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    """Cualquier mensaje que no sea un comando: conversación libre con la IA."""
+    if not _authorized(update) or not update.message or not update.message.text:
+        return
+    from app.services.assistant import answer
+
+    await update.message.chat.send_action("typing")
+    reply = await answer(update.message.text)
+    for i in range(0, len(reply), 4000):
+        await update.message.reply_text(reply[i:i + 4000])
+
+
 def build_application() -> Application:
     s = get_settings()
     builder = Application.builder().token(s.telegram_bot_token)
@@ -292,6 +304,7 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("informe", cmd_report))
     application.add_handler(CallbackQueryHandler(on_button))
     application.add_handler(MessageHandler(filters.Document.ALL, on_document))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
 
     async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         log.error("telegram_handler_error", error=str(context.error))
@@ -306,7 +319,7 @@ BOT_DESCRIPTION = (
     "🤖 JobHunter AI: tu agente personal de empleo 24/7.\n"
     "Busco vacantes de ingeniería electrónica, embebidos, IoT, automatización y energías renovables "
     "en Antioquia y remoto, calculo tu compatibilidad ATS y preparo tu CV y carta para cada oferta.\n"
-    "Nada se envía sin tu autorización. ✅"
+    "Pregúntame lo que quieras. Nada se envía sin tu autorización. ✅"
 )
 BOT_SHORT_DESCRIPTION = "Agente IA que busca vacantes y te prepara para cada postulación. 🔎⚡"
 BOT_COMMANDS = [

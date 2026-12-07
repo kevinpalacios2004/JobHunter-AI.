@@ -1,7 +1,7 @@
 # JobHunter AI
 
 Agente que busca vacantes de ingeniería electrónica cada 2 horas, mide la compatibilidad con tu CV usando
-Claude, te avisa por Telegram con los botones **POSTULARME**, **VER CV** e **IGNORAR**, prepara tus
+IA (Gemini gratis o Claude), te avisa por Telegram con los botones **POSTULARME**, **VER CV** e **IGNORAR**, prepara tus
 documentos y lleva el registro de tus postulaciones en un dashboard.
 
 > **Nunca postula sin tu autorización.** POSTULARME solo prepara documentos; el envío pide una segunda

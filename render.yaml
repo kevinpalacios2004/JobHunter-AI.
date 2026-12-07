@@ -18,7 +18,9 @@ services:
         sync: false
       - key: API_KEY
         generateValue: true
-      - key: ANTHROPIC_API_KEY
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY # opcional
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false

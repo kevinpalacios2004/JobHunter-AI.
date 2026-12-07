@@ -20,7 +20,10 @@ class Settings(BaseSettings):
     api_key: str = Field(default="", description="Clave para el header X-API-Key")
     cors_origins: list[str] = ["http://localhost:3000"]
 
-    # IA
+    # IA: "auto" usa Gemini si hay GEMINI_API_KEY, si no Claude
+    llm_provider: str = "auto"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-flash-latest"
     anthropic_api_key: str = ""
     claude_model: str = "claude-opus-5-5"
     claude_effort: str = "medium"
@@ -74,7 +77,7 @@ class Settings(BaseSettings):
 
     @property
     def ai_enabled(self) -> bool:
-        return bool(self.anthropic_api_key)
+        return bool(self.gemini_api_key or self.anthropic_api_key)
 
     @property
     def telegram_enabled(self) -> bool:

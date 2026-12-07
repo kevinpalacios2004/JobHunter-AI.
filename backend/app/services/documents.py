@@ -5,7 +5,6 @@ import io
 import re
 from pathlib import Path
 
-import anthropic
 from docx import Document
 from docx.shared import Pt
 from pydantic import BaseModel, Field
@@ -16,6 +15,7 @@ from reportlab.platypus import ListFlowable, ListItem, Paragraph, SimpleDocTempl
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.db.models import Job
+from app.services import llm
 from app.services.profile import Profile, get_profile
 
 log = get_logger(__name__)
@@ -59,10 +59,7 @@ def fallback_documents(job: Job, profile: Profile) -> TailoredDocuments:
 
 
 async def generate_documents(job: Job, profile: Profile | None = None) -> TailoredDocuments:
-    settings = get_settings()
     profile = profile or get_profile()
-    if not settings.ai_enabled:
-        return fallback_documents(job, profile)
     track_key = job.analysis.track if job.analysis else "embedded"
     analysis = job.analysis
     context = (
@@ -70,25 +67,10 @@ async def generate_documents(job: Job, profile: Profile | None = None) -> Tailor
         f"Ubicación: {job.location}\n{(job.description or '')[:12000]}\n</vacante>\n"
         + (f"<analisis_ats>\nFaltantes: {analysis.missing_keywords}\nFortalezas: {analysis.strengths}\n</analisis_ats>" if analysis else "")
     )
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
-    try:
-        async with client.beta.messages.stream(
-            model=settings.claude_model,
-            max_tokens=32000,
-            system=PROMPT.format(track=profile.tracks[track_key].label),
-            messages=[{"role": "user", "content": context}],
-            output_format=TailoredDocuments,
-            output_config={"effort": settings.claude_effort},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        ) as stream:
-            message = await stream.get_final_message()
-        if message.stop_reason != "refusal" and message.parsed_output:
-            return message.parsed_output
-        log.warning("documents_no_output", stop_reason=message.stop_reason, job_id=job.id)
-    except anthropic.APIError as exc:
-        log.error("documents_claude_error", error=str(exc), job_id=job.id)
-    return fallback_documents(job, profile)
+    docs = await llm.structured(PROMPT.format(track=profile.tracks[track_key].label), context, TailoredDocuments)
+    if docs is None:
+        log.info("documents_fallback", job_id=job.id)
+    return docs or fallback_documents(job, profile)
 
 
 def _safe(name: str) -> str:

@@ -13,3 +13,4 @@ playwright>=1.50
 python-docx>=1.1
 reportlab>=4.2
 beautifulsoup4>=4.12
+google-genai>=1.50

@@ -12,7 +12,7 @@ from app.db.models import Job, JobAnalysis, JobStatus, SearchRun
 from app.db.session import SessionLocal
 from app.scrapers.base import JobPosting, parse_salary
 from app.scrapers.registry import get_scrapers
-from app.services import ats
+from app.services import ats, llm
 from app.services.learning import learned_bonus
 
 log = get_logger(__name__)
@@ -53,8 +53,8 @@ async def analyze_job(session: AsyncSession, job: Job) -> JobAnalysis:
     settings = get_settings()
     result = None
     if job.heuristic_score >= settings.ai_prefilter_min_score or job.is_target_company:
-        result = await ats.analyze_with_claude(_posting(job))
-    engine = f"claude:{settings.claude_model}" if result else "heuristico"
+        result = await ats.analyze_with_ai(_posting(job))
+    engine = llm.engine_label() if result else "heuristico"
     result = result or ats.heuristic_analysis(_posting(job), job.heuristic_score)
     # El aprendizaje ajusta el puntaje de Claude también
     bonus = await learned_bonus(session, job.company, f"{job.title} {job.description or ''}")

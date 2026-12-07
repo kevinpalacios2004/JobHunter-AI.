@@ -8,12 +8,11 @@
 import re
 from typing import Literal
 
-import anthropic
 from pydantic import BaseModel, Field
 
-from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.scrapers.base import JobPosting, normalize
+from app.services import llm
 from app.services.profile import Profile, get_profile
 
 log = get_logger(__name__)
@@ -106,42 +105,18 @@ Criterios del puntaje:
 No inventes experiencia del candidato. Responde en español."""
 
 
-async def analyze_with_claude(job: JobPosting, profile: Profile | None = None) -> JobAnalysisResult | None:
-    settings = get_settings()
-    if not settings.ai_enabled:
-        return None
+async def analyze_with_ai(job: JobPosting, profile: Profile | None = None) -> JobAnalysisResult | None:
     profile = profile or get_profile()
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
     user = (
         f"<cv>\n{profile.as_cv_text()}\n</cv>\n\n"
         f"<vacante>\nCargo: {job.title}\nEmpresa: {job.company}\nUbicación: {job.location}\n"
         f"Modalidad: {job.modality}\nSalario: {job.salary_text}\n\n{(job.description or '')[:12000]}\n</vacante>\n\n"
         "Extrae los datos de la vacante y evalúa la compatibilidad con el CV."
     )
-    try:
-        response = await client.beta.messages.parse(
-            model=settings.claude_model,
-            max_tokens=16000,
-            system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": user}],
-            output_format=JobAnalysisResult,
-            output_config={"effort": settings.claude_effort},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        )
-    except anthropic.RateLimitError:
-        log.warning("claude_rate_limited", job=job.url)
-        return None
-    except anthropic.APIStatusError as exc:
-        log.error("claude_api_error", status=exc.status_code, job=job.url)
-        return None
-    except anthropic.APIConnectionError:
-        log.error("claude_connection_error", job=job.url)
-        return None
-    if response.stop_reason == "refusal" or response.parsed_output is None:
-        log.warning("claude_no_output", stop_reason=response.stop_reason, job=job.url)
-        return None
-    return response.parsed_output
+    result = await llm.structured(SYSTEM_PROMPT, user, JobAnalysisResult)
+    if result is None:
+        log.info("ai_analysis_unavailable", job=job.url)
+    return result
 
 
 def heuristic_analysis(job: JobPosting, score: int, profile: Profile | None = None) -> JobAnalysisResult:
@@ -164,5 +139,5 @@ def heuristic_analysis(job: JobPosting, score: int, profile: Profile | None = No
         strengths=[f"Coincide en: {', '.join(have)}"] if have else [],
         weaknesses=[],
         missing_keywords=missing,
-        recommendations=["Configura ANTHROPIC_API_KEY para un análisis detallado."],
+        recommendations=["Configura GEMINI_API_KEY (gratis) para un análisis detallado."],
     )

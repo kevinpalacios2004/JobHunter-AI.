@@ -24,3 +24,20 @@ def test_heuristic_analysis_shape():
     job = JobPosting("x", "u", "Ingeniero firmware junior", "ABB", "Remoto", description="firmware stm32 rtos esp32")
     a = heuristic_analysis(job, 70)
     assert a.track == "embedded" and "stm32" in a.missing_keywords
+
+
+def test_llm_provider_selection(monkeypatch):
+    from app.core.config import get_settings
+    from app.services import llm
+
+    s = get_settings()
+    monkeypatch.setattr(s, "gemini_api_key", "g")
+    monkeypatch.setattr(s, "anthropic_api_key", "a")
+    assert llm.active_provider() == "gemini"
+    monkeypatch.setattr(s, "llm_provider", "claude")
+    assert llm.active_provider() == "claude"
+    monkeypatch.setattr(s, "llm_provider", "auto")
+    monkeypatch.setattr(s, "gemini_api_key", "")
+    assert llm.active_provider() == "claude"
+    monkeypatch.setattr(s, "anthropic_api_key", "")
+    assert llm.active_provider() is None and llm.engine_label() == "heuristico"
